@@ -107,6 +107,9 @@ func (r *Runner) runArm(scenario Scenario, arm Arm, stateDir string) ArmOutcome 
 	env := map[string]string{
 		"JELTO_ENDPOINT":  "http://" + r.mock.Addr() + "/v1/e",
 		"JELTO_STATE_DIR": stateDir,
+		// §3.1: the machine's own zone must not decide which local day a
+		// scenario runs in (C3c). An arm that is about a zone names it.
+		"TZ": "UTC",
 	}
 	for key, value := range arm.Env {
 		env[key] = value

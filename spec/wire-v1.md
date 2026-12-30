@@ -79,12 +79,12 @@ no document names is a branch no client has. Every one of them, with the exact b
 | `202` | `{}`, or `{"rejected":[…]}`, or `{"stop":{…}}` — §6, §8 | The envelope was accepted for processing (§6). Every event in it may still have been rejected. An **unknown `p`** answers this too, with `{}` |
 | `204` | *(empty)* | `OPTIONS` preflight (§1) |
 | `400` | `{"error":"malformed"}` · `{"error":"unsupported_version"}` · `{"error":"empty"}` · `{"error":"too_many_events"}` | The envelope is not one this version can read (§2). `malformed` also covers a `p` outside `^prd_[a-z0-9]{10}$` — the key's *shape*, where an unrecognised but well-formed key is the `202` above |
-| `402` | `{"error":"payment_required"}` | The product's account may not collect: a trial that expired without a subscription, or a subscription paused after its grace. Nothing is stored. **Specified ahead of its implementation** — see below |
+| `402` | `{"error":"payment_required"}` | The product's account may not collect: a trial that expired without a subscription, or a subscription paused after its grace. Nothing is stored, and its events are counted `stopped`. **Specified ahead of its implementation** — see below |
 | `405` | *(empty)* | Any method other than `POST` or `OPTIONS` |
 | `413` | `{"error":"too_large"}` | Body over 65 536 bytes (§2). The refusal is on the byte count and happens before the body is parsed, so it names no field |
 | `429` | `{}` + `Retry-After` | Rate limited, per product or per source (§9) |
 | `500` | `{"error":"internal"}` | The server failed before it could answer. The cause is logged, never returned |
-| `503` | `{}` + `Retry-After` | Backpressure — buffer plus spool over their ceiling (§9) |
+| `503` | `{}` + `Retry-After` | Backpressure — buffer plus spool over their ceiling (§9) — and also when the server's own database is unavailable. The events it refuses are counted `backpressure`, including the rest of an envelope that fails part way, whether the answer is `500` or `503` |
 
 Two `400` bodies exist only under the fixture harness and are listed for completeness rather than
 because a production sender can provoke them: `{"error":"fixture_product_required"}` and
@@ -128,7 +128,7 @@ drift from the handler.
 |---|---|---|---|
 | `id` | SHOULD | UUID (v7 preferred), **never the nil UUID** | Dedup key, 10-minute window server-side. That window is **process-local memory in the HTTP handler**: it defends against a client resending the same event within 10 minutes, and against nothing else. It is not the defence against server-side replay — see §6's delivery semantics. Missing → server generates; duplicates then cannot be detected. A present `id` MUST NOT be the nil UUID `00000000-0000-0000-0000-000000000000`; one that is rejects the event `invalid_field` naming `id`, exactly as §5.2 rejects a nil `iid`. The asymmetry is not survivable: `id` **is** the dedup key, so an accepted nil collapses every event carrying it onto one row, and a client that zero-initialises the field discards ten minutes of a product's traffic per key behind a `202` whose body is `{}` — a `duplicate` is counted, never returned, unless `?debug=1` (§6). **Omitting `id` is always safe; sending a zero one never is.** |
 | `n` | MUST | string | `^[a-z0-9_:.-]{1,64}$`. Reserved names in §4. |
-| `t` | SHOULD | **whole number**, ms epoch | Clamped to `[ingest_ts − 30 d, ingest_ts + 5 min]`; outside → `ts = ingest_ts`. Missing → `ingest_ts`. **Every `t` is clamped and none is ever rejected for its magnitude** — not one before the epoch, and not one outside `int64`, which saturates at the `int64` bound and is then clamped like any other. Rejecting a whole event because a device has a wrong clock is data loss, and `spec/sdk-conformance.md` C15 forbids an SDK correcting its own clock, so the sender cannot fix it either. **JSON has no integer type** (RFC 8259 §6), so a *whole number* field is one whose **value** is whole, not one whose **literal** was written without a fraction or an exponent: `1785578400000`, `1785578400000.0` and `1.7855784e12` are the same instant and the server reads all three. A genuine fraction such as `1.5` is `invalid_field`. This rule governs every whole-number field in this document — `t`, `w`, `h`, `e`, `sd` — and the conversion is exact rather than routed through a float64, so a value `int64` can hold is read as written and only a value it cannot hold moves, by saturating rather than rounding. |
+| `t` | SHOULD | **whole number**, ms epoch | Clamped to `[ingest_ts − 30 d, ingest_ts + 5 min]`; outside → `ts = ingest_ts`, except an `app` event older than the window, which takes 00:00 UTC of the arrival day, so that it never sorts after the install's current heartbeat. Missing → `ingest_ts`. **Every `t` is clamped and none is ever rejected for its magnitude** — not one before the epoch, and not one outside `int64`, which saturates at the `int64` bound and is then clamped like any other. Rejecting a whole event because a device has a wrong clock is data loss, and `spec/sdk-conformance.md` C15 forbids an SDK correcting its own clock, so the sender cannot fix it either. **JSON has no integer type** (RFC 8259 §6), so a *whole number* field is one whose **value** is whole, not one whose **literal** was written without a fraction or an exponent: `1785578400000`, `1785578400000.0` and `1.7855784e12` are the same instant and the server reads all three. A genuine fraction such as `1.5` is `invalid_field`. This rule governs every whole-number field in this document — `t`, `w`, `h`, `e`, `sd` — and the conversion is exact rather than routed through a float64, so a value `int64` can hold is read as written and only a value it cannot hold moves, by saturating rather than rounding. |
 | `s` | MUST | `"web"` \| `"app"` | Selects the field set below. |
 | `props` | MAY | object | ≤ 20 keys; key `^[a-z0-9_]{1,32}$`; values string ≤ 200 chars, number, or boolean. Stored as the value's **JSON text**, unquoted and unrounded: `29.90` is stored `29.90` and never a float, `"29,90"` is stored `29,90`, `true` is stored `true`. The server keeps the text it was sent and nothing derived from it, so a typed column can be added and backfilled from stored rows whenever a value-reading metric is specified (none exists in v1). Custom and heartbeat keys are discovered per `(product, n)`; other built-ins retain fixed schemas — see §7. |
 | `i` | MAY | boolean | Interactive. `false` for events fired without user intent (an auto-fired event). Default `true`. A visit with one pageview and an interactive non-pageview event is not a bounce. The server **forces `i = false` on `engagement`** whatever the client sends, so an engagement can never un-bounce a visit. |
@@ -143,7 +143,7 @@ drift from the handler.
 | `click:download` | web | `u` | `file` (string, the basename) |
 | `click:outbound` | web | `u` | `url` (hostname only) |
 | `engagement` | web | `u pv e sd` | — |
-| `heartbeat` | app | `iid av os osv arch` | **install properties**: `license` (reserved, e.g. `trial` `paid` `expired` `free`) plus keys discovered for `heartbeat` under §7. **Every install-property value, `license` included, matches `^[a-z0-9_.-]{1,24}$`.** The event carries at most **20** properties (§3); more returns `invalid_field` naming `props`. A newly observed key is discovered rather than rejected as `prop_not_allowlisted`; exceeding the product's 20-key heartbeat catalog returns `event_schema_limit` (§7). ≤ 50 distinct values per key per product, beyond that `other`. The heartbeat carries the app's **current** values every time; the server keeps the latest per install. `products.paid_license_value`, which `license_conversion` compares against the stored `license`, uses the same value grammar. |
+| `heartbeat` | app | `iid av os osv arch` | **install properties**: `license` (reserved, e.g. `trial` `paid` `expired` `free`) plus keys discovered for `heartbeat` under §7. **Every install-property value, `license` included, matches `^[a-z0-9_.-]{1,24}$`.** The event carries at most **20** properties (§3); more returns `invalid_field` naming `props`. A newly observed key is discovered rather than rejected as `prop_not_allowlisted`; exceeding the product's 20-key heartbeat catalog returns `event_schema_limit` (§7). ≤ 50 distinct values per key per product, beyond that `other`. An app SDK sends one when the UTC day or the device's local calendar day changes (`spec/sdk-conformance.md` §3.2), so two in a day are normal and readers count distinct installs, never heartbeats. The heartbeat carries the app's **current** values every time; the server keeps the latest per install. `products.paid_license_value`, which `license_conversion` compares against the stored `license`, uses the same value grammar. |
 | `install` | app | `iid av os osv arch` | optional `install_origin` enum in §5.2 |
 | `app_updated` | app | `id iid av os osv arch` | `from_version`, `to_version` (required nonblank strings ≤ 32 Unicode scalars); `av` equals `to_version`, and the two versions differ by exact scalar equality |
 | `app_update` | app | `id iid av os osv arch` | `from_version`, `to_version` (required distinct nonblank strings ≤ 32 Unicode scalars), `status` (required: `download_started`, `downloaded`, `install_started`, `download_failed`, `install_failed`, `failed`, or `postponed`), `reason` (optional string matching `^[a-z0-9_.-]{1,64}$`) |
@@ -171,7 +171,10 @@ re-measured on every send and so may decrease (§5.1). A pageview therefore prod
 several engagement rows, and the metrics reduce them per `pv` — `max()` for `e`, the
 last row for `sd` — so a duplicate, a retry and a lost intermediate row all give the same answer.
 A client MUST NOT send an engagement whose `e` and `sd` both equal the last one it sent for that
-`pv`. Engagement rows are stored, never merged into the pageview row, and never rewrite the
+`pv`, except at the cap: when more was read since the last beacon, the client sends `e = 1800000`
+again. A web client MAY queue the pending engagement just before a click or custom event of the
+same page, in the same body with the engagement first; the events of one body are processed in
+order. Engagement rows are stored, never merged into the pageview row, and never rewrite the
 session's entry, exit, pageview count or bounce flag.
 
 `onboarding:<step>` is a reserved **namespace**: `<step>` matches `^[a-z0-9_-]{1,32}$` and needs
@@ -241,7 +244,7 @@ event is rejected with `unknown_event`.
 | `os` | MUST | `"macos"` \| `"windows"` \| `"linux"` | |
 | `osv` | MUST | string ≤ 32 | OS version, e.g. `15.1`, `10.0.22631`. |
 | `arch` | MUST | `"arm64"` \| `"x64"` \| `"x86"` | |
-| `a` | MAY | string `^[a-z0-9-]{1,32}$` | App slug as registered under Settings › Apps (`mac`, `win`, `helper`). Unknown slug → `other`; absent → the `os` value, and an **empty `a` is an absent `a`** (§5.1 `f`). Lets a product with two apps on one OS tell them apart. |
+| `a` | MAY | string `^[a-z0-9-]{1,32}$` | App slug as registered under Settings › Apps (`mac`, `win`, `helper`). Unknown slug → `other`; absent → the `os` value, and an **empty `a` is an absent `a`** (§5.1 `f`). Lets a product with two apps on one OS tell them apart. It labels events and is not part of `iid`: adding, changing or removing it leaves the install the same one (`spec/sdk-conformance.md` C21b). |
 
 #### Installs that predate SDK adoption
 
@@ -305,15 +308,34 @@ Processing is per event. The envelope is accepted (`202`) even if every event is
 | `page_blocked` | web event whose `path` matches the product's page blocklist (Settings › Shields) |
 | `attack_throttled` | eligible web event exceeding additional active attack-mode limits; counted once, with no stop instruction |
 | `country_blocked` | event whose resolved country is on the product's country blocklist |
-| `no_session_for_engagement` | an `engagement` whose visitor has no live session. A session ends after 30 minutes without activity. An `engagement` that comes later continues it only when its `pv` is the last pageview the session was on and the reading it adds to the last `e` seen for that `pv` leaves at most 30 minutes unaccounted for; `e` is capped at 30 minutes, so nothing later than 60 minutes does. A session is also lost to a crash. Counted in Ops; never stored, so it can never create a session of its own. |
-| `stopped` | product or platform kill switch active; the response also carries `stop` |
+| `no_session_for_engagement` | an `engagement` whose visitor has no live session. A session ends after 30 minutes without activity. An `engagement` that comes later continues it only when its `pv` is one of the session's four most recent pageviews, by their last sign, and the reading it adds to the last `e` seen for that `pv` leaves at most 30 minutes unaccounted for. Reading proven on another of these pageviews is not counted as absence. An `e` at the cap stands for up to 30 minutes of new reading, also when it repeats an earlier capped `e`; nothing later than 60 minutes continues the session. A session is also lost to a crash. Counted in Ops; never stored, so it can never create a session of its own. |
+| `stopped` | product or platform kill switch active; the response also carries `stop`, except when the whole account is suspended |
+
+**What a rejected `install` means to its sender.** An app SDK sends `install` once per identity, so
+the moment it stops trying decides whether the machine is ever counted as installed. A `202` that
+does not list the `install` in `rejected` settles it, and so does one whose body cannot be read. A
+listed one is settled by its reason:
+
+| `reason` on the `install` | The claim |
+|---|---|
+| `stopped` | **Not settled.** Nothing was stored and the same event will be accepted later. The SDK MUST keep the event, with its `id` and `t`, and MUST NOT mark the install claimed |
+| every other reason, one this table's reader has never seen included | Settled. `invalid_field`, `missing_field` and `prop_not_allowlisted` judge content a resend would repeat; `country_blocked` is the product's own choice; `duplicate` was already stored; and an unknown reason must not become an endless retry |
+
+The kept event is sent again after the stop has ended and §8's probe has been answered without
+`stopped`. A `stopped` answer may name no stop at all, or one already past: a suspended account
+sends the first, a device whose clock runs ahead sees the second. Such an answer MUST NOT cause
+another request on the install's account; the event goes with the next batch something else causes.
+Every other event a `stopped` answer rejects is gone, as §2a says. `429`, `503` and a network error
+are not a `202` and leave the whole batch queued (§9). The 30-day limit on attempts still applies.
 
 Rejections are counted per `(product, reason)` and surfaced in the Ops card. They are never
 stored as events. **Everything the server drops from the moment it knows whose it is, is
 counted** — including the whole-request drops that never reach per-event processing: a
-product-scoped `429` and a backpressure `503` each add `len(e)` to the reasons `throttled` and
-`backpressure` (§9). A drop that no counter records is a traffic dip the customer reads as a real
-decline, and the Ops card is the snippet's only diagnostic channel.
+product-scoped `429` and a `503` each add `len(e)` to the reasons `throttled` and `backpressure`
+(§9), a `402` adds it to `stopped`, and an envelope that fails part way with a `500` or `503` adds
+the event it stopped at and every later one to `backpressure`. A drop that no counter records is a
+traffic dip the customer reads as a real decline, and the Ops card is the snippet's only
+diagnostic channel.
 
 **Before that moment, nothing can be, and that is the whole of the exemption.** It is stated as a
 class rather than as a list of cases because every member has one cause: `ingest_counters` is
@@ -435,8 +457,12 @@ Any response MAY include:
 `scope` is `app` or `web`. Clients matching the scope MUST stop sending until `until` (Unix
 seconds). A client whose surface has a `heartbeat` — `s = "app"`, §4 — MUST make its first
 request after `until` **one `heartbeat`, alone in its batch**, before anything the queue is
-holding, and MUST NOT drain the queue until that request has been answered. There is no other
+holding, and MUST NOT drain the queue until that request has been answered. When the probe's own
+answer names an `until` that has already passed, the probe was that request and no further one is
+owed: a device whose clock runs ahead would otherwise probe without end. There is no other
 remote instruction.
+
+An `install` a stop rejected is not lost with the rest of its batch: §6 says when it is sent again.
 
 `until` is bounded on the client (rev 0.26). A client MUST NOT park for more than **30 days
 (2 592 000 s) past the moment it received the response**: an `until` further out is honoured as
@@ -510,7 +536,8 @@ Neither key is ever stored: both are SipHash values under a random per-process k
 User-Agent enters the hash only.
 
 Both limits and the backpressure `503` are **counted** as `ingest_counters` reasons — `throttled`
-for the product bucket, `backpressure` for the `503` — so a customer whose launch crossed the cap
+for the product bucket, `backpressure` for every `503`, the one for an unavailable database
+included — so a customer whose launch crossed the cap
 sees it on the Ops card instead of reading a plateau as the launch fizzling. The web snippet
 cannot act on a `429` (the snippet has no retry and swallows the error), so for web the
 status code is not the diagnostic; the counter is. The status code stays `429`/`503` rather than a
@@ -555,14 +582,36 @@ has no product to attribute and is left to process metrics.
   the document stays at rev 0.26.
 
 - rev 0.27: **a long read continues its own session** (§5.1 `pv`, §6 `no_session_for_engagement`) —
-  *server behaviour only; no field, schema, SDK or snippet change.* A snippet sends nothing while a
+  *server and snippet behaviour; no field, schema or app SDK change.* A snippet sends nothing while a
   page is being read, so a read of 31 minutes ended its session, its `e` was rejected and the next
   pageview opened a second one: one attentive reader became two bounces. An `engagement` now
   continues the session when the time since the last sign of that pageview, less the reading its
-  `e` adds, is at most 30 minutes. This narrows rev 0.17's refusal and keeps its reason. A
-  matching `pv` alone still proves nothing, the session must still be held by the server, and `e`'s
-  clamp bounds the whole effect to 60 minutes once per pageview, which is less than any sender
-  already has by posting a pageview every 29 minutes.
+  `e` adds, is at most 30 minutes. The server remembers the session's four most recent pageviews,
+  because a reader with several tabs comes back to an older one, and reading proven on one of them
+  is not absence from the others. An `e` at the cap no longer says how much was read, so a client
+  sends it again when more was, and it stands for up to 30 minutes each time (§4). This narrows
+  rev 0.17's refusal and keeps its reason. A matching `pv` alone still proves nothing, the session
+  must still be held by the server, and `e`'s clamp means no gap over 60 minutes is ever bridged,
+  which is less than any sender already has by posting a pageview every 29 minutes.
+
+- rev 0.27, server: **an old app event no longer sorts after the present, and refused events are
+  counted** (§2a, §3 `t`, §6, §9) — *no field, schema or SDK change.* An app event that waited over
+  30 days took its arrival time and could come after the install's newest heartbeat, so an old
+  version or license was shown as the current one; it now takes 00:00 UTC of the arrival day. The
+  events of a `402`, of a `503` for an unavailable database and of an envelope that fails part way
+  were counted nowhere.
+
+- rev 0.27, app SDKs: **three rules that lost installs or active days** (§4 `heartbeat`, §5.2 `a`,
+  §6, §8) — *every app SDK; no field, schema, server or snippet change.* (1) An SDK sent one
+  heartbeat per UTC day while products count days in their own time zone, so west of UTC an evening
+  of use silenced the next local day: in a simulation of one short session a day in Los Angeles,
+  about one active day in five was missing. The device's local calendar day turning now sends one
+  as well. A product in a third zone, neither UTC nor the device's, can still miss a day. (2) A
+  first launch during a stop was answered `202` with the `install` rejected `stopped`; the SDK took
+  the status for a claim and the machine was active but never installed. `stopped`, and only
+  `stopped`, no longer claims. (3) The app slug is a label and never part of the identity: in two
+  SDKs a release that added a slug turned every updating machine into a new install. Installs already lost this way are not recovered, and
+  versions of an app shipped with an older SDK keep the old behaviour.
 
 - rev 0.26: **the client bounds `stop.until` to 30 days from receipt** (§8) — *every app SDK; no
   server, schema or snippet change, and the freeze is not in play.* Through rev 0.25 a `stop`

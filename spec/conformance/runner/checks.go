@@ -191,6 +191,11 @@ func runCheck(evidence Evidence, check Check) Result {
 	case "stable_ids":
 		return checkStableIDs(name, evidence, check)
 
+	// C4e: an event the SDK sends again is the same event, whatever else its
+	// batches carry.
+	case "same_event":
+		return checkSameEvent(name, evidence, check)
+
 	case "app_updates", "update_activity":
 		return checkAppUpdates(name, evidence, check)
 
@@ -277,6 +282,42 @@ func runCheck(evidence Evidence, check Check) Result {
 		return checkEventsCongruent(name, evidence, check)
 	}
 	return fail(name, "unknown check %q; the catalogue is in spec/conformance/runner/checks.go", check.Check)
+}
+
+// checkSameEvent requires every copy of the event named `value` to carry the
+// `id` and `t` it was enqueued with (wire §6), and at least two copies.
+func checkSameEvent(name string, evidence Evidence, check Check) Result {
+	seen := []string{}
+	for i, record := range evidence.Requests {
+		body, err := bodyBytes(record)
+		if err != nil {
+			return fail(name, "request %d: %v", i, err)
+		}
+		var envelope struct {
+			Events []struct {
+				ID string          `json:"id"`
+				N  string          `json:"n"`
+				T  json.RawMessage `json:"t"`
+			} `json:"e"`
+		}
+		if err := json.Unmarshal(body, &envelope); err != nil {
+			return fail(name, "request %d: %v", i, err)
+		}
+		for _, event := range envelope.Events {
+			if event.N == check.Value {
+				seen = append(seen, event.ID+" t="+string(event.T))
+			}
+		}
+	}
+	if len(seen) < 2 {
+		return fail(name, "%q was sent %d time(s); a resend needs at least two", check.Value, len(seen))
+	}
+	for i := range seen {
+		if seen[i] != seen[0] {
+			return fail(name, "copy %d of %q is %s, the first was %s", i, check.Value, seen[i], seen[0])
+		}
+	}
+	return pass(name, fmt.Sprintf("%d copies of %q, all %s", len(seen), check.Value, seen[0]))
 }
 
 // Count logical transitions while checking immutable payloads on every retry.

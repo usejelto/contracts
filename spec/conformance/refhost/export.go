@@ -12,7 +12,8 @@ type Export struct {
 	InstallID      string `json:"install_id"` // C2; "" before init and after disable()
 	LastAppVersion string `json:"last_app_version,omitempty"`
 
-	LastHeartbeatDay string `json:"last_heartbeat_day,omitempty"` // C3, floor(ms / 86 400 000)
+	LastHeartbeatDay      string `json:"last_heartbeat_day,omitempty"`       // C3, floor(ms / 86 400 000)
+	LastHeartbeatLocalDay string `json:"last_heartbeat_local_day,omitempty"` // C3c, the device's own calendar day
 
 	InstallOrigin   string            `json:"install_origin,omitempty"`    // wire §5.2; frozen with the claim
 	InstallClaimed  bool              `json:"install_claimed"`             // C4, C4b
@@ -69,19 +70,20 @@ func (s *SDK) Export() Export {
 		props[key] = value
 	}
 	return Export{
-		InstallID:        state.InstallID,
-		LastAppVersion:   state.LastAppVersion,
-		LastHeartbeatDay: state.LastHeartbeatDay,
-		InstallClaimed:   state.InstallClaimed,
-		InstallOrigin:    state.InstallOrigin,
-		InstallDueAt:     state.InstallDueAt,
-		InstallFirstTry:  state.InstallFirstTry,
-		InstallProps:     props,
-		BackoffStepMS:    state.BackoffStepMS,
-		BackoffNextAt:    state.BackoffNextAt,
-		StopUntil:        state.StopUntilMS,
-		StopProbeDue:     state.StopProbeDue,
-		Queue:            s.queue.Export(),
+		InstallID:             state.InstallID,
+		LastAppVersion:        state.LastAppVersion,
+		LastHeartbeatDay:      state.LastHeartbeatDay,
+		LastHeartbeatLocalDay: state.LastHeartbeatLocalDay,
+		InstallClaimed:        state.InstallClaimed,
+		InstallOrigin:         state.InstallOrigin,
+		InstallDueAt:          state.InstallDueAt,
+		InstallFirstTry:       state.InstallFirstTry,
+		InstallProps:          props,
+		BackoffStepMS:         state.BackoffStepMS,
+		BackoffNextAt:         state.BackoffNextAt,
+		StopUntil:             state.StopUntilMS,
+		StopProbeDue:          state.StopProbeDue,
+		Queue:                 s.queue.Export(),
 	}
 }
 

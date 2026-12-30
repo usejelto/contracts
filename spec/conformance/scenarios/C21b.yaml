@@ -1,0 +1,26 @@
+c: C21b
+title: adding, changing or removing the app slug keeps the install
+implements: spec/sdk-conformance.md §4 C21b
+notes: |
+  A developer registers the app's slug months after shipping, or renames it,
+  and every updating machine reads the new value from the same installation.
+  The version changes with the slug because that is how it reaches a machine.
+arms:
+  - name: no slug, then mac, then desktop, then none
+    env: {JELTO_NOW: "1788134400000", JELTO_APP_VERSION: "1.0.0"}
+    steps:
+      - run: [init prd_conform001, installid, sleep 3000]
+      - restart: {env: {JELTO_NOW: "1788739200000", JELTO_APP_VERSION: "2.0.0"}}
+      - run: [init prd_conform001 mac, installid, sleep 3000]
+      - restart: {env: {JELTO_NOW: "1789344000000"}}
+      - run: [init prd_conform001 desktop, installid, sleep 3000]
+      - restart: {env: {JELTO_NOW: "1789948800000"}}
+      - run: [init prd_conform001, installid, sleep 3000]
+    assert:
+      - {check: host_reply_stable, key: installid, why: "one machine, one install"}
+      - {check: event_names, counts: {install: 1, heartbeat: 4, app_updated: 1}}
+      - {check: app_updates, values: ["1.0.0=>2.0.0"], why: "the version baseline survives the slug too"}
+      - {check: event_field, request: 0, event: 0, field: a, absent: true}
+      - {check: event_field, request: 1, event: 0, field: a, value: mac}
+      - {check: event_field, request: 2, event: 0, field: a, value: desktop}
+      - {check: event_field, request: 3, event: 0, field: a, absent: true, why: "each event carries the slug of the launch it happened in"}

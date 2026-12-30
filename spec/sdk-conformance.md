@@ -27,8 +27,8 @@ about one of them, and an SDK is free in every respect they do not reach:
    recording by construction, so the debug line is the only thing separating an SDK that dropped
    the call for the stated reason from one that lost it.
 4. **The state the host exports** — `dumpstate` (§3.2) prints the facts an SDK is required to
-   survive a launch with, as canonical JSON. It is **not** the SDK's storage: C2, C4, C4b,
-   C4c, C6, C8c, C9b and C18 assert on the export, and how the SDK arrived at the answer — a
+   survive a launch with, as canonical JSON. It is **not** the SDK's storage: C2, C3b, C3c, C4, C4b,
+   C4c, C4e, C6, C8c, C9b and C18 assert on the export, and how the SDK arrived at the answer — a
    plist, `UserDefaults`, SQLite, a JSON file — is its own business.
 5. **The emptiness of `JELTO_STATE_DIR`** — and nothing else about what is in it. This one stays a
    file-system assertion on purpose. The rule that no file is created before `init` (C5) and the
@@ -167,6 +167,14 @@ again for its own clock; the host's check comes first and is the one the runner 
 host that hands the whole environment to the SDK unread satisfies this by asking the SDK's own
 parser, which is what `sdk/electron`'s host does, rather than by writing a second grammar.
 
+**`TZ` names the time zone.** It is the platform's variable, not one of Jelto's, and it matters
+because the heartbeat rule reads the device's local day (§3.2, C3c). The runner sets `TZ=UTC` for
+every arm that does not name a zone, so the machine a suite runs on never decides which local day
+a scenario is in. Under `JELTO_NOW` the zone is the one `TZ` names, as an IANA name such as
+`America/Los_Angeles`; on a platform whose runtime ignores `TZ`, the host or the SDK's
+conformance build resolves the name itself. It is read at the pinned instant, so an arm can cross a
+clock change.
+
 The host has no seed knob. Install deadlines equal the draw instant and are persisted
 once; retry jitter remains random. Scenarios that need an accepted install begin under
 `ok` and settle the initial batch before asserting on later retries or stops. Application
@@ -199,8 +207,9 @@ not set is absent or empty; a host MAY add keys and the runner ignores them.
 | Key | Type | The rule it serves |
 |---|---|---|
 | `install_id` | UUIDv4 string, `""` before `init` and after `disable()` | loaded on launch, created if absent (C2, C18) |
-| `last_heartbeat_day` | UTC day index, `floor(ms / 86 400 000)`, decimal string | a `heartbeat` is enqueued only when this differs from today, at `init` and whenever a running SDK's clock enters a new UTC day (C3, C3b, C22) |
-| `install_claimed` | boolean | the install claim: set on a `202`, or after 30 days of attempts (C4, C4b) |
+| `last_heartbeat_day` | UTC day index, `floor(ms / 86 400 000)`, decimal string | a `heartbeat` is enqueued when this **or** `last_heartbeat_local_day` differs from today, at `init` and whenever a running SDK's clock enters a new day of either kind (C3, C3b, C3c, C22; the rule is written out below) |
+| `last_heartbeat_local_day` | device-local day index, `floor((ms + utc_offset_ms) / 86 400 000)` with the offset in force at that instant, decimal string | the other half of the same rule (C3c). Written together with `last_heartbeat_day`, always |
+| `install_claimed` | boolean | the install claim: set on a `202` that did not reject the install as `stopped`, or after 30 days of attempts (C4, C4b, C4e; wire §6) |
 | `install_due_at` | instant | the install deadline: drawn and persisted once when the SDK first sees `install_claimed = false`, equal to the draw instant with no random offset. Relaunch resumes this deadline rather than redrawing it, including after abrupt death (C4c) |
 | `install_origin` | `new`, `existing`, or `unknown` | frozen with the claim deadline, survives changed init hints and abrupt death; legacy omission and identity reset are `unknown` (wire §5.2, C4d) |
 | `install_first_try` | instant | the install claim's "after 30 days of attempts" — a 30-day window has to be measured from something, and it is not the current launch or a machine that relaunches daily never reaches it (C4b) |
@@ -218,8 +227,35 @@ requires is not in the export. The reference host persists one more, a consecuti
 counter — it is recomputable from `backoff_step_ms`, no rule asks an SDK to keep it, and so it
 stays that host's own bookkeeping and the runner never reads it.
 
+**The daily heartbeat follows two calendars.** A product counts its days in the product's own
+time zone, which the SDK does not know. An SDK that watched the UTC day alone sent Monday
+evening's heartbeat in Los Angeles (16:00 there is already the next UTC day) and nothing for the
+whole of Tuesday's daytime, so the product lost that user for Tuesday. The rule is therefore:
+
+- A `heartbeat` is enqueued when the UTC day differs from `last_heartbeat_day` **or** the device's
+  local calendar day differs from `last_heartbeat_local_day`. "Differs" is not "is later": a device
+  that travels west can go back a local day, and that sends too.
+- Both keys are then written together, whichever of them differed, so each check sends at most one.
+- The check runs at `init` and for as long as the SDK runs (C3b). A running SDK wakes for the next
+  local midnight as well as for the next UTC one, and MUST notice within a few minutes that the
+  user changed the system time zone. Most runtimes read the zone once per process and need to be
+  told to read it again.
+- A missing `last_heartbeat_local_day` is state written by an SDK older than this key. It counts as
+  equal, so while the UTC day matches the update sends nothing of its own, and the key is filled in
+  at that `init`, or by the heartbeat if one is due.
+- `reset()` clears both keys, so the new identity heartbeats at once.
+- An instant the platform's calendar cannot hold (C15b) has the offset zero.
+
+A device usually sends one heartbeat a day in the UTC zone and up to two elsewhere, and travelling
+may add one. None is ever lost by it, and readers count distinct installs, so a second heartbeat
+changes no active-install figure and no billed one. **What remains:** when the product's time zone
+is neither UTC nor the device's, a day in that third calendar can still pass between two
+heartbeats, and the install is missing from that day. Closing it would need the SDK to know the
+product's time zone.
+
 **Instants are decimal strings, not JSON numbers.** Every value typed *instant* above is
-milliseconds on the SDK's clock written as a decimal string, and so is `last_heartbeat_day`. The
+milliseconds on the SDK's clock written as a decimal string, and so are `last_heartbeat_day` and
+`last_heartbeat_local_day`. The
 clock is arbitrary precision — C15b sends a `t` past `int64` and C15 forbids the SDK
 correcting it — so a reader that took these as JSON numbers would decode them into a float64 and
 round them, the same trap the wire's own `t` sets for a `map[string]any`. Nothing else in the
@@ -295,10 +331,12 @@ grammar (`^[a-z0-9_:.-]{1,64}$`), which is why `k` alone is substituted and they
 | **C2** | `init k`, `installid`, `exit`; new process `init k`, `installid` | same UUIDv4 both times; state contains it; nil UUID never printed |
 | **C3** | `init k`, `sleep 3000`; then `JELTO_NOW += 1 day`, new process `init k`, `sleep 3000` | recording has exactly 2 `heartbeat` events, one per UTC day; a third `init` on the same day sends none |
 | C3b | `init k`, `sleep 3000`; then, in the **same** process, `sleep 86400000`; `sleep 3000` | recording has exactly 2 `heartbeat` events, the second dated the new UTC day and sent with no second `init`; `last_heartbeat_day` moves to that day. §3.2's `last_heartbeat_day` rule makes the day check a property of a running SDK, not of `init`: C3 alone was satisfied by an SDK that never looked at the calendar again after launch, and such an SDK reports a login-item or tray app active on the days it was launched rather than the days it ran (measured on EQBase at roughly half its true daily count). The pinned clock observes the rule and not the timer behind it: on the real clock the boundary wake MUST run on a clock that keeps going through system sleep, and that half is a review item, since no host here can put a machine to sleep |
-| **C4** | `init k`; `sleep 3000` (with `JELTO_NOW`); then another launch | `install` is enqueued immediately on first init, with `install_due_at` equal to the draw instant; exactly one `install` event (no attribution payload; the optional `props.install_origin` is a coarse host classification); state marks `install_claimed` on `202`; a further `init` sends no second `install` |
+| **C4** | `init k`; `sleep 3000` (with `JELTO_NOW`); then another launch | `install` is enqueued immediately on first init, with `install_due_at` equal to the draw instant; exactly one `install` event (no attribution payload; the optional `props.install_origin` is a coarse host classification); state marks `install_claimed` on a `202` that accepted it (C4e has the one that does not); a further `init` sends no second `install` |
+| C3c | `TZ=America/Los_Angeles`: `init k` on Monday at 18:00, then a new process on Tuesday at 09:00, which is the same UTC day; one process across a local and then a UTC midnight; one process across a clock change; and a restart in another zone | a `heartbeat` for Monday and one for Tuesday, the second dated Tuesday; none for a third launch on Tuesday. The running process sends one at the local midnight and one at the UTC midnight, and none in between. After the clocks change, the local midnight is the new one. A device now in Tokyo sends once more. `last_heartbeat_day` and `last_heartbeat_local_day` move together. Each SDK's own unit tests pin the two halves this row cannot reach: state without `last_heartbeat_local_day` sends no extra heartbeat, and a running SDK sees a changed system zone |
 | C4b | as C4 but `mockd down` for 30 days of simulated time, then `ok` | `install` retried on each launch; after 30 simulated days state marks claimed without a `202` and **no further `install` event is enqueued**. That last clause is the whole of what "no further attempts" can mean here: The install-claim rule says what marking claimed stops, and what it stops is the enqueueing of a second `install`. Nothing in the contract discards an event already in the queue because a timer expired, so the copy already queued keeps being offered with the rest of the batch — the retry rule doing its job — and the queue holds exactly **one** `install` however many launches have offered it |
 | C4c | as C4 but the process ends before the initial flush; new process `init k`. Arm A ends with `exit`; arm B **SIGKILLs it** after `installid` confirms bootstrap completed | The immediate deadline is persisted when drawn, and the queued event survives abrupt death. Relaunch resumes that deadline and sends the install if still queued. Arm A permits a termination flush; arm B proves persistence without one. The restart advances 7 h: a lost deadline redrawn there is 25 200 s from the initial `jelto_now` anchor and fails `min: 0, max: 0` (C4c; `spec/conformance/TODO.md` §7) |
 | C4d | Initialize with `new`, omitted, and `existing` hints; kill the existing-origin host after `installid`, then restart with a `new` hint | Origin is captured durably; `new`, `existing`, and default `unknown` are carried only by install. The changed hint after abrupt restart does not reclassify the pending claim. |
+| C4e | `mockd` answers the first batch `stopped`: with a stop of an hour, with no `stop` object, and with a stop already past; then `ok`. And one arm that answers `invalid_field` | while the server is stopped `install_claimed` stays `false` and the queue holds the `install` and nothing else from that batch. After the stop the probe goes first, alone, and then **the same `install`**: same `id`, same `t`, in the same process or the next one. A `stopped` answer that names no stop still to come causes no request on the install's account: it travels with the next batch something else causes, so a suspended account never becomes a loop. An `invalid_field` install is claimed and not sent again (wire §6) |
 | **C5** | `track x` ×10, `sleep 5000`, `exit` — **no `init`** | recording empty; state dir empty; no socket opened (runner watches `mockd` connections) |
 
 ### Queue and network
@@ -329,7 +367,7 @@ this document, in the server's design record, and in any conformance log already
 |---|---|---|
 | **C15** | `JELTO_NOW` = 1970-01-01 and then = now + 10 years; `init k` | `t` is sent as the host clock says, unmodified; no client-side correction |
 | C15b | `JELTO_NOW` = 1969-07-20 (a host clock **before** the epoch), then a clock so far ahead that `t` exceeds `int64`; `init k` | the same: `t` is sent as the host clock says, and the request still validates against `spec/wire-v1.schema.json` (W1). This is the half C15 never reached — it set the clock **to** 1970-01-01, which is `t = 0`, so a negative `t` was never sent, and until wire rev 0.16 the schema's `minimum: 0` would have failed the body while the server stored the event. Wire §3 clamps every `t`, so neither case may be corrected, dropped or held back by the SDK; the server answers `202` and stores `ingest_ts`. **No platform clock reaches the second arm** and none is asked to: a Swift `Date` is a `Double` of seconds and a Go `time.Time` an `int64` of nanoseconds, so neither yields a millisecond value outside `int64` unless the SDK computes one. The value arrives through `JELTO_NOW`, the conformance host's clock (§3), which must carry it at the width it was given, and what the arm tests is therefore the SDK's **arithmetic**, not its clock: whatever the clock abstraction hands the SDK goes on the wire as it stands, because saturating it into `int64` is precisely the correction C15 forbids. The saturation belongs to the server, which does it on arrival and then clamps like any other `t` (wire §3) |
-| **C16** | `mockd stop:60`; `init k`; `track x` ×5; `sleep 30 s`; `mockd ok`; `track y`; `sleep 40 s` | after the `stop` response no request for 60 s; what is tracked during the pause queues (cap applies), and **the queue holds `y` alone**; at ~60 s one `heartbeat`, then the queue drains. The five `x`s are not in it: they were in the batch the switch answered, that answer was a `202`, and wire §2a makes a `202` an acceptance of the envelope however many events it rejected. Nothing in wire §6/§8 re-queues an event rejected `stopped`, and §8's own rationale says the opposite in as many words — a client draining into a live switch "spends its whole backlog" — which is *why* the probe exists. The recorded order is `[heartbeat, x, x, x, x, x]`, then `[heartbeat]`, then `[y]`: `x` went out once, before the pause, and was never resent. The single-heartbeat probe is a wire **MUST** as of rev 0.17 (§8) and was a `MAY` before it, so an SDK that drained the queue straight into a switch that was still on broke nothing the wire said while failing this row. It is the probe that is required, not merely the pause: draining a thousand queued events into a live switch answers `stopped` **per event**, counted per event, to learn what one event would have told it |
+| **C16** | `mockd stop:60`; `init k`; `track x` ×5; `sleep 30 s`; `mockd ok`; `track y`; `sleep 40 s` | after the `stop` response no request for 60 s; what is tracked during the pause queues (cap applies), and **the queue holds `y` alone**; at ~60 s one `heartbeat`, then the queue drains. (An `install` in that batch would be the one exception, C4e; here it was accepted earlier.) The five `x`s are not in it: they were in the batch the switch answered, that answer was a `202`, and wire §2a makes a `202` an acceptance of the envelope however many events it rejected. Nothing in wire §6/§8 re-queues an event rejected `stopped` other than an `install`, and §8's own rationale says the opposite in as many words — a client draining into a live switch "spends its whole backlog" — which is *why* the probe exists. The recorded order is `[heartbeat, x, x, x, x, x]`, then `[heartbeat]`, then `[y]`: `x` went out once, before the pause, and was never resent. The single-heartbeat probe is a wire **MUST** as of rev 0.17 (§8) and was a `MAY` before it, so an SDK that drained the queue straight into a switch that was still on broke nothing the wire said while failing this row. It is the probe that is required, not merely the pause: draining a thousand queued events into a live switch answers `stopped` **per event**, counted per event, to learn what one event would have told it |
 | C16b | `stop` with `scope: web` | app SDK ignores it |
 | **C17** | `JELTO_DEBUG=1`; `init k`; `track x` | stderr contains the exact JSON body before it is sent |
 | **C18** | `init k`; `track x`; `disable`; `installid`; `track y`; `sleep 6000`; `exit` | the queue is deleted; `installid` prints empty; `y` never sent; state dir empty |
@@ -347,6 +385,7 @@ this document, in the server's design record, and in any conformance log already
 | C | Scenario | Assert |
 |---|---|---|
 | **C21** | `init k mac`; `sleep 3000` | the heartbeat carries `a = "mac"`; without the argument no `a` field is sent |
+| C21b | `init k` at version 1.0.0; a week later, a new process `init k mac` at 2.0.0; then `init k desktop`; then `init k` | one `installid`, one `install`, one `app_updated` and four heartbeats, each carrying the slug of the launch it happened in. **The slug is a label on events and never part of the identity**: adding, changing or removing it MUST NOT create an install, forget a claim or lose the queue. An SDK that took it for part of the key turned the whole fleet into new installs on the release that registered a slug (§5 has the rule for state already stored that way) |
 | **C22** | `init k`; `setprops {"license":"trial"}`; `sleep 3000`; `setprops {"license":"paid","edition":"pro"}`; `sleep 3000`; then `JELTO_NOW += 1 day`, new process `init k`, `sleep 3000` | first heartbeat has `props.license = trial`; the second `setprops` triggers an **immediate** heartbeat with `license = paid, edition = pro` (≤ 2 s); the next-process heartbeat still carries both (persisted). **The day has to turn for that last clause to have a subject.** §3.2's `last_heartbeat_day` rule enqueues a `heartbeat` only when `last_heartbeat_day ≠ today (UTC)`, and C3 asserts in as many words that a third `init` on the same day sends none — so a new process on the same day sends no heartbeat at all, and a row that read the props off it would be reading a request that was never made |
 | C22b | `setprops {"license":"paid"}` twice with the same value | no extra heartbeat on the second call (unchanged) |
 | C22c | `setprops {"Email":"x@y.z"}` and a value of 30 chars | dropped client-side with a debug log (key `^[a-z0-9_]{1,32}$`, value `^[a-z0-9_.-]{1,24}$`); the server would reject them anyway |
@@ -377,6 +416,23 @@ local account on the same host is not the customer's end user. On Windows the pe
 `LocalApplicationData` ACL is the bound. The runner does not assert this — §1's fifth surface is the
 directory's emptiness, not its mode — so each SDK's own unit tests pin it (v0.18).
 
+**The app slug never selects the state** (C21b). An SDK whose released versions stored state per
+slug adopts it once. At `init`, when the directory it is about to use has never held an identity,
+it looks at the sibling directories written for the same application and the same product key under
+another slug, the slugless one included, and:
+
+- **exactly one** holds a valid identity and no other process is using it: that state and its queue
+  are **moved** in, and the identity, the claim, the version baseline and the queue continue;
+- none, more than one, or one that is in use: nothing is adopted and the install is new.
+
+Those last two are what keeps apart two apps that share one bundle or executable on purpose: once
+both have run, each has its own state and neither adopts, and an app that is running is never
+adopted from. The one case the rule gets wrong is a second app introduced beside a first that is
+not running: it takes over the first one's identity and the two count as one install. Give such an
+app its own bundle identity or state directory. A directory whose identity `disable()` wiped has
+held one, so it never adopts: opting in again is a new identity (C18). An SDK that keeps one
+state directory whatever the slug has nothing to move; its two apps in one bundle are one install.
+
 **Swift.** State in `~/Library/Application Support/<bundle-id>/jelto/`. Runs on a dedicated
 `DispatchQueue(qos: .utility)`; never touches the main thread; no `@MainActor`. Uses
 `URLSession` with `waitsForConnectivity = false` (the SDK's own backoff governs).
@@ -386,7 +442,8 @@ never touches a renderer.
 
 **.NET.** Dependency-free `net8.0` library for Windows, macOS and Linux desktop processes.
 State is under `Environment.SpecialFolder.LocalApplicationData`, partitioned by entry assembly,
-product key and app slug; `JELTO_STATE_DIR` overrides the entire path exactly. One background
+product key and app slug, with the adoption rule above when the slug changes; `JELTO_STATE_DIR`
+overrides the entire path exactly. One background
 worker owns lifecycle, persistence and delivery. Process exit requests a flush bounded to 600 ms;
 framework-specific background hooks are outside v1. The .NET SDK's own specification fixes the public API,
 packaging and additional verification gates.

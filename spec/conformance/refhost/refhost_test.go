@@ -457,6 +457,7 @@ const pinnedMS = "1788134400000"
 
 func newSleepHarness(t *testing.T, statuses ...int) *sleepHarness {
 	t.Helper()
+	t.Setenv("TZ", "UTC") // the zone of the machine running the tests must not decide the local day
 	status := http.StatusAccepted
 	if len(statuses) > 0 {
 		status = statuses[0]

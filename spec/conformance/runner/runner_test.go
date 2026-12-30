@@ -159,7 +159,7 @@ func TestScenariosLoadAndAreOrdered(t *testing.T) {
 var knownChecks = map[string]bool{
 	"request_count": true, "connection_count": true, "event_count": true,
 	"max_events_per_request": true, "event_names": true, "request_shape": true,
-	"schedule": true, "no_request_before_s": true, "stable_ids": true, "app_updates": true, "update_activity": true,
+	"schedule": true, "no_request_before_s": true, "stable_ids": true, "app_updates": true, "update_activity": true, "same_event": true,
 	"statuses": true, "stderr": true, "host_reply": true, "state_dir_empty": true,
 	"state": true, "queue": true, "t_literal": true, "event_field": true,
 	"event_prop": true, "exit_code": true, "exit_within_ms": true,

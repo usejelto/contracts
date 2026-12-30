@@ -64,6 +64,7 @@ type SDK struct {
 	trackFlushAt           *big.Int
 	pending                bool
 	installEnqueuedThisRun bool // guarded by mu; final refusal cannot regenerate an install this run
+	installHeld            bool // guarded by mu; the queued install was last answered `stopped` (C4e)
 
 	// The pump acknowledges idleWant only after observing its clock advance and
 	// finding no due work. Closing idleWake wakes waiters without polling.
@@ -183,14 +184,20 @@ func (s *SDK) bootstrap(ready chan struct{}) {
 	// C7: the first flush trigger.
 	s.initFlushAt = after(now, initFlushDelayMS)
 	s.installEnqueuedThisRun = s.queue.Contains("install")
+	s.installHeld = false
 	s.mu.Unlock()
 
 	s.observeAppVersion()
 
-	// C3: one heartbeat per UTC day.
-	day := s.clock.DayIndex()
-	if state.LastHeartbeatDay != day {
-		s.store.Update(func(state *State) { state.LastHeartbeatDay = day })
+	// C3, C3c: one heartbeat per UTC day and per device-local day.
+	day, localDay := s.clock.DayIndex(), s.clock.LocalDayIndex(now)
+	owed := state.heartbeatOwed(day, localDay)
+	if owed || state.LastHeartbeatLocalDay == "" {
+		s.store.Update(func(state *State) {
+			state.LastHeartbeatDay, state.LastHeartbeatLocalDay = day, localDay
+		})
+	}
+	if owed {
 		s.enqueue(QueuedEvent{ID: newUUIDv7(now), N: "heartbeat", T: literal(now), Heartbeat: true})
 	}
 
@@ -355,7 +362,7 @@ func (s *SDK) Reset() {
 		state.InstallClaimed = false
 		state.InstallDueAt = formatBig(now)
 		state.InstallFirstTry = ""
-		state.LastHeartbeatDay = ""
+		state.LastHeartbeatDay, state.LastHeartbeatLocalDay = "", ""
 	}) {
 		return
 	}
@@ -363,6 +370,7 @@ func (s *SDK) Reset() {
 	s.mu.Lock()
 	s.install = id
 	s.installEnqueuedThisRun = s.queue.Contains("install")
+	s.installHeld = false
 	s.mu.Unlock()
 	s.notify()
 }
@@ -730,15 +738,18 @@ func (s *SDK) step(now *big.Int) (*big.Int, bool) {
 		return nil, true
 	}
 
-	// C3b: the day check belongs to the running SDK, not to Init
-	// alone, or a process that outlives a UTC midnight is active only on the
+	// C3b, C3c: the day check belongs to the running SDK, not to Init
+	// alone, or a process that outlives a midnight is active only on the
 	// day it launched. Gated on bootstrap so it can never race bootstrap's own
 	// check into a second heartbeat for the same day, and run under
 	// observationMu, like the install above, so a concurrent disable's wipe
 	// cannot be followed by a heartbeat that recreates the queue. An empty day
 	// (after Reset) differs from today, so a rotated identity heartbeats too.
-	if day := new(big.Int).Div(now, millisPerDay).String(); s.bootstrapped() && state.LastHeartbeatDay != day {
-		s.store.Update(func(state *State) { state.LastHeartbeatDay = day })
+	day, localDay := dayIndex(now), s.clock.LocalDayIndex(now)
+	if s.bootstrapped() && state.heartbeatOwed(day, localDay) {
+		s.store.Update(func(state *State) {
+			state.LastHeartbeatDay, state.LastHeartbeatLocalDay = day, localDay
+		})
 		s.enqueue(QueuedEvent{ID: newUUIDv7(now), N: "heartbeat", T: literal(now), Heartbeat: true})
 		s.mu.Lock()
 		s.pending = true
@@ -804,9 +815,10 @@ func (s *SDK) deadline(now *big.Int, extra *big.Int) *big.Int {
 	installEnqueued := s.installEnqueuedThisRun
 	s.mu.Unlock()
 	candidates = append(candidates, parseBig(state.BackoffNextAt), parseBig(state.StopUntilMS))
-	// C3b: the next UTC midnight, so an idle pump wakes for the day check.
+	// C3b, C3c: the next UTC and local midnight, so an idle pump wakes for the day check.
 	nextDay := new(big.Int).Div(now, millisPerDay)
-	candidates = append(candidates, nextDay.Add(nextDay, big.NewInt(1)).Mul(nextDay, millisPerDay))
+	candidates = append(candidates, nextDay.Add(nextDay, big.NewInt(1)).Mul(nextDay, millisPerDay),
+		s.clock.NextLocalMidnight(now))
 	if !state.InstallClaimed && !installEnqueued {
 		candidates = append(candidates, parseBig(state.InstallDueAt))
 	}
@@ -863,7 +875,7 @@ func (s *SDK) sendProbe(now *big.Int) {
 	case outcome.retryable:
 		s.backoff(answered, outcome)
 	case outcome.status == 202:
-		s.applyAccepted(answered, outcome, false)
+		s.applyAccepted(answered, outcome, []QueuedEvent{probe}, true)
 		s.clearBackoff()
 		s.store.Update(func(state *State) {
 			if state.StopUntilMS == "" {
@@ -884,12 +896,14 @@ func (s *SDK) sendBatch(now *big.Int) {
 	key, install, version, platform, props := s.snapshot()
 	queued := s.queue.Head(maxEventsPerReq)
 	rendered := make([][]byte, 0, len(queued))
+	offered := make([]QueuedEvent, 0, len(queued)) // index for index what `rejected` names (wire §6)
 	for i := range queued {
 		event, err := buildEvent(queued[i], platform, version, install, props)
 		if err != nil {
 			continue
 		}
 		rendered = append(rendered, event)
+		offered = append(offered, queued[i])
 	}
 	if len(rendered) == 0 {
 		s.queue.Remove(len(queued))
@@ -912,36 +926,36 @@ func (s *SDK) sendBatch(now *big.Int) {
 		// Keep retry IDs unchanged to preserve server deduplication (wire §6, C8).
 		s.backoff(answered, outcome)
 	case outcome.status == 202:
-		s.queue.RemoveEvents(queued[:used])
-		s.applyAccepted(answered, outcome, s.batchHasInstall(queued[:used]))
+		s.queue.RemoveEvents(s.applyAccepted(answered, outcome, offered[:used], false))
 		s.clearBackoff()
-		s.mu.Lock()
-		s.pending = s.queue.Len() > 0
-		s.mu.Unlock()
+		s.setPending()
 	default:
 		// Only network errors, 429, and 503 retry; all other statuses are final (C9, C9b).
 		s.finalRefusal(outcome)
-		s.queue.RemoveEvents(queued[:used])
+		s.queue.RemoveEvents(offered[:used])
 		s.clearBackoff()
-		s.mu.Lock()
-		s.pending = s.queue.Len() > 0
-		s.mu.Unlock()
+		s.setPending()
 	}
+}
+
+// setPending asks for another batch when the queue holds something that may be
+// sent now. An install the server just answered `stopped` does not ask on its
+// own: it waits for the probe, or for a batch something else causes (C4e).
+func (s *SDK) setPending() {
+	waiting := s.queue.Len()
+	hasInstall := s.queue.Contains("install")
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.installHeld && hasInstall {
+		waiting--
+	}
+	s.pending = waiting > 0
 }
 
 func (s *SDK) sameInstall(install string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return !s.disabled && s.install == install
-}
-
-func (s *SDK) batchHasInstall(events []QueuedEvent) bool {
-	for i := range events {
-		if events[i].N == "install" {
-			return true
-		}
-	}
-	return false
 }
 
 type outcome struct {
@@ -984,38 +998,61 @@ func (s *SDK) post(body []byte) outcome {
 	return result
 }
 
-// applyAccepted reads a 202 body for the two things §6 and §8 put there.
-func (s *SDK) applyAccepted(now *big.Int, result outcome, hadInstall bool) {
+// applyAccepted reads a 202 body for the two things §6 and §8 put there. It
+// returns the events the answer settled, which is every one the batch offered
+// except an install the server rejected `stopped`: nothing was stored, and the
+// same event is accepted once the stop ends (wire §6, C4e).
+func (s *SDK) applyAccepted(now *big.Int, result outcome, offered []QueuedEvent, probe bool) []QueuedEvent {
 	parsed, err := decodeResponse(result.body)
 	if err != nil {
 		// Swallowed and logged. The status was 202, so the
 		// envelope was accepted whatever the body said (C10's invalid JSON).
 		s.log.Printf("202 with a body that is not JSON: %v", err)
-		if hadInstall {
-			s.store.Update(func(state *State) { state.InstallClaimed = true })
-		}
-		return
 	}
-	if hadInstall {
-		// C4: "Mark claimed on 202".
-		s.store.Update(func(state *State) { state.InstallClaimed = true })
-	}
+	stopped := map[int]bool{}
 	for _, rejection := range parsed.Rejected {
+		stopped[rejection.I] = stopped[rejection.I] || rejection.Reason == "stopped"
 		s.log.Printf("event %d rejected: %s%s (spec/wire-v1.md §6)", rejection.I, rejection.Reason, fieldSuffix(rejection.Field))
 	}
+	settled := make([]QueuedEvent, 0, len(offered))
+	for i := range offered {
+		if offered[i].N != "install" {
+			settled = append(settled, offered[i])
+			continue
+		}
+		s.mu.Lock()
+		s.installHeld = stopped[i]
+		s.mu.Unlock()
+		if stopped[i] {
+			s.log.Printf("install kept: the server is stopped (spec/wire-v1.md §6)")
+			continue
+		}
+		// C4: "Mark claimed on 202".
+		s.store.Update(func(state *State) { state.InstallClaimed = true })
+		settled = append(settled, offered[i])
+	}
+	if probe {
+		// The probe answers for the install that waited on it.
+		s.mu.Lock()
+		s.installHeld = stopped[0]
+		s.mu.Unlock()
+		if !stopped[0] {
+			s.setPending()
+		}
+	}
 	if parsed.Stop == nil {
-		return
+		return settled
 	}
 	// wire §8: `scope` is app or web; a client matching the scope MUST stop.
 	// C16b: an app SDK ignores a web-scoped stop.
 	if parsed.Stop.Scope == "web" {
 		s.log.Printf("ignoring a stop scoped to web (spec/wire-v1.md §8; this client is s=app)")
-		return
+		return settled
 	}
 	seconds, ok := new(big.Int).SetString(parsed.Stop.Until.String(), 10)
 	if !ok {
 		s.log.Printf("ignoring a stop whose `until` is not whole seconds: %q", parsed.Stop.Until.String())
-		return
+		return settled
 	}
 	until := new(big.Int).Mul(seconds, big.NewInt(1000))
 	if !due(until, now) {
@@ -1023,12 +1060,17 @@ func (s *SDK) applyAccepted(now *big.Int, result outcome, hadInstall bool) {
 		// still honoured -- trivially -- and the probe is still owed, because
 		// wire §8's MUST is about the first request AFTER `until`.
 		s.log.Printf("stop until %s is already past (now %s)", until.String(), now.String())
+		if probe {
+			// The probe itself was that request; owing another would never end.
+			return settled
+		}
 	}
 	s.store.Update(func(state *State) {
 		state.StopUntilMS = formatBig(until)
 		state.StopProbeDue = true
 	})
 	s.log.Printf("kill switch: no request until %s ms, scope %s (spec/wire-v1.md §8)", until.String(), parsed.Stop.Scope)
+	return settled
 }
 
 func fieldSuffix(field string) string {

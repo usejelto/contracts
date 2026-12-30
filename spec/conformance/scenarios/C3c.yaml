@@ -1,0 +1,67 @@
+c: C3c
+title: the device's own calendar day turning also sends a heartbeat
+implements: spec/sdk-conformance.md §4 C3c
+notes: |
+  Los Angeles is eight hours behind UTC in winter, so 16:00 there is already
+  the next UTC day. An SDK that looks only at the UTC day sends that day's
+  heartbeat in the evening and stays silent through the next local daytime,
+  and a product that counts days in Los Angeles loses the user for that day.
+
+  1793671200000 is 2026-11-03T02:00Z: Monday 2 November, 18:00 in Los Angeles,
+  UTC day 20760, local day 20759. 1793725200000 is 17:00Z the same UTC day:
+  Tuesday, 09:00 in Los Angeles.
+arms:
+  - name: used in the evening and again the next morning, inside one UTC day
+    env: {JELTO_NOW: "1793671200000", TZ: America/Los_Angeles}
+    steps:
+      - run: [init prd_conform001, sleep 3000]
+      - restart: {env: {JELTO_NOW: "1793725200000"}}
+      - run: [init prd_conform001, sleep 3000]
+      - restart: {env: {JELTO_NOW: "1793732400000"}}
+      - run: [init prd_conform001, sleep 3000]
+    assert:
+      - {check: event_names, counts: {heartbeat: 2, install: 1}, why: "Monday evening and Tuesday morning; the third launch is still Tuesday in both calendars"}
+      - {check: request_count, equal: 2}
+      - {check: t_literal, request: 1, event: 0, value: "1793725200000", why: "dated Tuesday morning, when the app was used"}
+      - {check: state, path: last_heartbeat_day, value: '"20760"', why: "the UTC day has not changed"}
+      - {check: state, path: last_heartbeat_local_day, value: '"20760"', why: "the local day has (a decimal string, §3.2)"}
+
+  - name: one process across a local midnight and then a UTC midnight
+    env: {JELTO_NOW: "1793671200000", TZ: America/Los_Angeles}
+    steps:
+      - run: [init prd_conform001, sleep 3000]        # step 0  Monday 18:00
+      - run: [sleep 21540000]                         # step 1  Monday 23:59:03
+      - run: [sleep 57000]                            # step 2  Tuesday 00:00:00
+      - run: [sleep 57540000]                         # step 3  Tuesday 15:59:00
+      - run: [sleep 60000, sleep 3000]                # step 4  Tuesday 16:00, a new UTC day
+    assert:
+      - {check: request_count_after_step, step: 1, equal: 1, why: "nothing before the local midnight"}
+      - {check: request_count_after_step, step: 2, equal: 2, why: "the local day turned"}
+      - {check: request_count_after_step, step: 3, equal: 2, why: "one, not one per wake"}
+      - {check: request_count_after_step, step: 4, equal: 3, why: "the UTC day turned"}
+      - {check: event_names, counts: {heartbeat: 3}}
+      - {check: t_literal, request: 1, event: 0, value: "1793692800000", why: "Tuesday 00:00 in Los Angeles"}
+
+  - name: the offset is the one in force at the instant, across a clock change
+    env: {JELTO_NOW: "1793521800000", TZ: America/Los_Angeles}
+    steps:
+      # 01:30 daylight time on Sunday 1 November 2026, half an hour before the
+      # clocks go back. With the summer offset kept, 23:30 that evening would
+      # already read as Monday.
+      - run: [init prd_conform001, sleep 3000]        # step 0
+      - run: [sleep 55797000]                         # step 1  00:00Z, 16:00 on Sunday
+      - run: [sleep 27000000]                         # step 2  07:30Z, 23:30 on Sunday
+      - run: [sleep 1800000]                          # step 3  08:00Z, Monday 00:00
+    assert:
+      - {check: request_count_after_step, step: 1, equal: 2, why: "the UTC day turned"}
+      - {check: request_count_after_step, step: 2, equal: 2, why: "23:30 in standard time is still Sunday"}
+      - {check: request_count_after_step, step: 3, equal: 3, why: "the local day turned"}
+
+  - name: a device that changed zone may add a heartbeat and never loses one
+    env: {JELTO_NOW: "1793671200000", TZ: America/Los_Angeles}
+    steps:
+      - run: [init prd_conform001, sleep 3000]
+      - restart: {env: {JELTO_NOW: "1793674800000", TZ: Asia/Tokyo}}
+      - run: [init prd_conform001, sleep 3000]
+    assert:
+      - {check: event_names, counts: {heartbeat: 2}, why: "Monday in Los Angeles, Tuesday in Tokyo"}

@@ -1,0 +1,99 @@
+c: C4e
+title: an install the server answered `stopped` is not claimed, and is sent again after the stop
+implements: spec/sdk-conformance.md §4 C4e and wire-v1.md §6
+notes: |
+  A stop at first launch answers 202 with every event rejected `stopped`, so
+  nothing was stored. An SDK that claims the install on the status alone never
+  sends another, and the machine is active for years without ever having been
+  installed.
+
+  The `sleep 3000` puts the host three seconds past JELTO_NOW when the answer
+  arrives, so `stop:3600` ends at JELTO_NOW + 3 600 s in both frames.
+arms:
+  - name: a stop at first launch leaves the install unclaimed and queued
+    env: {JELTO_NOW: "1788134400000"}
+    mock: "stop:3600+reject:stopped"
+    mock_clock_from_now: true
+    steps:
+      - run: [init prd_conform001, sleep 3000, sleep 1800000]
+    assert:
+      - {check: request_count, equal: 1, why: "nothing is sent while the stop lasts"}
+      - {check: event_names, values: [heartbeat, install]}
+      - {check: state, path: install_claimed, value: "false"}
+      - {check: queue, counts: {install: 1, heartbeat: 0}, why: "the install alone is kept; the rest of a stopped batch is gone (C16)"}
+
+  - name: the next launch after the stop sends the probe and then the install
+    keep_state: true
+    env: {JELTO_NOW: "1788141600000"}
+    steps:
+      - run: [init prd_conform001, sleep 3000]
+      - restart: {env: {JELTO_NOW: "1788145200000"}}
+      - run: [init prd_conform001, sleep 3000]
+    assert:
+      - {check: event_names, values: [heartbeat, install], why: "the third launch sends nothing"}
+      - {check: request_shape, request: 0, equal: 1, value: heartbeat, why: "wire §8's probe, alone"}
+      - {check: t_literal, request: 1, event: 0, value: "1788134400000", why: "dated the first launch, which is when the app was installed"}
+      - {check: state, path: install_claimed, value: "true"}
+      - {check: queue, absent: true}
+
+  - name: a running SDK sends the same install once the stop ends
+    env: {JELTO_NOW: "1788134400000"}
+    mock_script:
+      - {mode: "stop:3600+reject:stopped"}
+    mock_default: ok
+    mock_clock_from_now: true
+    steps:
+      - run: [init prd_conform001, sleep 3000]
+      - run: [sleep 3600000, sleep 3600000]
+    assert:
+      - {check: request_count_after_step, step: 0, equal: 1}
+      - {check: event_names, values: [heartbeat, install, heartbeat, install]}
+      - {check: same_event, value: install, why: "the same event, not a second one"}
+      - {check: state, path: install_claimed, value: "true"}
+
+  - name: a rejection without a stop to wait for does not become a loop
+    env: {JELTO_NOW: "1788134400000"}
+    mock_script:
+      - {mode: "reject:stopped", times: 2}
+    mock_default: ok
+    steps:
+      - run: [init prd_conform001, sleep 3000]        # step 0
+      - run: [sleep 3600000]                          # step 1
+      - run: [track x, sleep 5000]                    # step 2
+      - run: [sleep 3600000]                          # step 3
+      - run: [track y, sleep 5000]                    # step 4
+    assert:
+      - {check: request_count_after_step, step: 1, equal: 1, why: "the kept install never causes a request of its own"}
+      - {check: request_count_after_step, step: 2, equal: 2}
+      - {check: request_count_after_step, step: 3, equal: 2}
+      - {check: event_names, values: [heartbeat, install, install, x, install, y], why: "it travels with the next batch; x was stopped and is gone"}
+      - {check: same_event, value: install}
+      - {check: state, path: install_claimed, value: "true"}
+
+  - name: a stop that is already past does not become a loop
+    env: {JELTO_NOW: "1788134400000"}
+    mock: "stop:-60+reject:stopped"
+    mock_clock_from_now: true
+    steps:
+      - run: [init prd_conform001, sleep 3000]
+      - run: [sleep 3600000]
+    assert:
+      - {check: request_count_after_step, step: 1, equal: 2, why: "a device whose clock runs ahead sees every stop as past: the batch, one probe, and then quiet"}
+      # Not a list of every event sent: `exit` flushes, and may offer the install once more.
+      - {check: request_shape, request: 1, equal: 1, value: heartbeat}
+      - {check: state, path: install_claimed, value: "false"}
+      - {check: queue, counts: {install: 1}}
+
+  - name: a rejection a retry cannot fix claims the install
+    env: {JELTO_NOW: "1788134400000"}
+    mock_script:
+      - {mode: "reject:invalid_field:props"}
+    mock_default: ok
+    steps:
+      - run: [init prd_conform001, sleep 3000]
+      - restart: {env: {JELTO_NOW: "1788141600000"}}
+      - run: [init prd_conform001, sleep 3000]
+    assert:
+      - {check: request_count, equal: 1}
+      - {check: event_names, values: [heartbeat, install]}
+      - {check: state, path: install_claimed, value: "true"}

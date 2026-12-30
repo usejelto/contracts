@@ -15,7 +15,8 @@ type State struct {
 	LastAppVersion string       `json:"last_app_version,omitempty"`
 	PendingUpdate  *QueuedEvent `json:"pending_update,omitempty"`
 
-	LastHeartbeatDay string `json:"last_heartbeat_day,omitempty"` // UTC day index, decimal
+	LastHeartbeatDay      string `json:"last_heartbeat_day,omitempty"`       // UTC day index, decimal
+	LastHeartbeatLocalDay string `json:"last_heartbeat_local_day,omitempty"` // device-local day index, decimal (C3c)
 
 	InstallOrigin   string            `json:"install_origin,omitempty"` // wire §5.2; frozen with the claim
 	InstallClaimed  bool              `json:"install_claimed"`
@@ -29,6 +30,13 @@ type State struct {
 
 	StopUntilMS  string `json:"stop_until,omitempty"`     // wire §8, absolute ms on the SDK clock
 	StopProbeDue bool   `json:"stop_probe_due,omitempty"` // wire §8's single-heartbeat re-check is owed
+}
+
+// heartbeatOwed is the daily rule (C3, C3c). A state written before the local
+// day existed counts as today's, so an SDK update alone sends no heartbeat.
+func (s State) heartbeatOwed(day, localDay string) bool {
+	return s.LastHeartbeatDay != day ||
+		(s.LastHeartbeatLocalDay != "" && s.LastHeartbeatLocalDay != localDay)
 }
 
 // Store is the state directory. Nothing here touches the filesystem until

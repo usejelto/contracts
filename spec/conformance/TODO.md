@@ -10,7 +10,7 @@ editing scenarios:
 
 - A 202 accepts the batch even when events are rejected as `stopped`. In C16,
   previously sent `x` events are gone; the queue retains only `y`.
-- A next-process heartbeat requires a new UTC day.
+- A next-process heartbeat requires a new UTC day or a new day in the zone `TZ` names.
 - Mock arrival schedules use real time. Long retry ceilings are checked through
   exported backoff state rather than waiting an hour.
 - C15b injects an arbitrary-precision clock value beyond real platform clocks.

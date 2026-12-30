@@ -140,7 +140,7 @@
           "pattern": "^[a-z0-9_:.-]{1,64}$"
         },
         "t": {
-          "$comment": "§3 clamps EVERY `t` -- outside [ingest_ts - 30 d, ingest_ts + 5 min] it becomes `ingest_ts` -- so no bound belongs here. `minimum: 0` contradicted spec/sdk-conformance.md C15, which forbids an SDK correcting its own clock: a host clock set before 1970 made a conformance run fail a body the server stores. `type: integer` stays, and since rev 0.16 the parser agrees with what it means: a whole NUMBER, zero fraction and exponent form included, saturating outside int64 rather than rejecting.",
+          "$comment": "§3 clamps EVERY `t` -- outside [ingest_ts - 30 d, ingest_ts + 5 min] it becomes `ingest_ts`, or 00:00 UTC of the arrival day for an older `app` event -- so no bound belongs here. `minimum: 0` contradicted spec/sdk-conformance.md C15, which forbids an SDK correcting its own clock: a host clock set before 1970 made a conformance run fail a body the server stores. `type: integer` stays, and since rev 0.16 the parser agrees with what it means: a whole NUMBER, zero fraction and exponent form included, saturating outside int64 rather than rejecting.",
           "type": "integer"
         },
         "s": {
