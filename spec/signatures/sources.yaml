@@ -227,13 +227,9 @@ alias_categories:
 # paid. The `label` still applies to all eight: it answers "which network's click id is on this
 # row", which is true either way.
 #
-# This ran at WRITE until it was deleted (reference audit F05): internal/ingest stamped
-# utm_medium = "(gclid)" into a stored LowCardinality column, which is a classification, and
-# this project keeps classification on read so a stored row stays reclassifiable. It was also
-# unreachable on the shape it named -- Google auto-tagging sends `?gclid=` with no utm
-# parameters at all, so the `utm_source = google` half of the condition was never true on a real
-# ad click. Both are fixed by the table being read here: gbraid and wbraid are covered for the
-# first time, and every row already stored is reclassified by editing this file.
+# This is read, never stored: a stored label could not be reclassified, while editing this file
+# reclassifies every stored row. Google auto-tagging sends `?gclid=` with no utm parameters at
+# all, so the click id alone must be enough evidence.
 paid_sources:
   gclid:     { label: Google Ads,    medium: "(gclid)" }
   gbraid:    { label: Google Ads,    medium: "(gclid)" }

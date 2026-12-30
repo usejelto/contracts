@@ -14,11 +14,11 @@ const (
 	queueMaxEvents = 1000
 )
 
-// QueuedEvent is one line of queue.jsonl. Only what cannot be recomputed at
-// send time is stored: spec/wire-v1.md §4 says a heartbeat "carries the app's
-// CURRENT values every time", so install properties are resolved when the
-// request is built and never frozen into the queue (C22's first heartbeat
-// carries a `license` set after the heartbeat was enqueued).
+// QueuedEvent is one line of queue.jsonl. Observed app metadata is kept with the
+// event (spec/sdk-conformance.md §7). spec/wire-v1.md §4 says a heartbeat
+// "carries the app's CURRENT values every time", so install properties are
+// resolved when the request is built and never frozen into the queue (C22's
+// first heartbeat carries a `license` set after the heartbeat was enqueued).
 type QueuedEvent struct {
 	ID    string          `json:"id"`
 	N     string          `json:"n"`

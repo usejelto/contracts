@@ -33,7 +33,7 @@ type Clock struct {
 // user has since changed (C3c). Go itself reads the zone once per process.
 const zoneMaxAge = time.Minute
 
-// NewClock returns the real wall clock, or a pinned one at unixMS.
+// NewClock returns the real wall clock; Pin fixes it.
 func NewClock() *Clock { return &Clock{} }
 
 // Pin fixes the clock at a decimal millisecond literal. It is the JELTO_NOW

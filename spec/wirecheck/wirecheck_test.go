@@ -65,16 +65,13 @@ func TestInstallOriginIsOptionalAndCoarse(t *testing.T) {
 	}
 }
 
-// Every message sdk/swift can write, classified. The rows marked NOT "drop" are
-// the reason this table exists: checking only `grep '^jelto: drop'` would
-// miss these three client-side loss messages.
+// One line per loss family and per other kind, as the desktop SDKs write them.
+// The rows marked NOT "drop" are losses `grep '^jelto: drop'` would miss.
 func TestClassifyCoversTheWholeSDKVocabulary(t *testing.T) {
 	cases := []struct {
 		raw  string
 		want Kind
 	}{
-		// One case per client-side loss family (eight families, sixteen messages;
-		// `drop event` gets two, since six different statements produce it).
 		{`jelto: drop event "Signup": spec/wire-v1.md §3 ` + "`n`" + ` is ^[a-z0-9_:.-]{1,64}$`, KindClientLoss},
 		{`jelto: drop event "signup": props has 21 keys, spec/wire-v1.md §3 caps them at 20`, KindClientLoss},
 		{`jelto: drop event "signup": props value for "plan" has no wire representation; spec/wire-v1.md §3 admits a string, a number or a boolean`, KindClientLoss},
@@ -87,6 +84,28 @@ func TestClassifyCoversTheWholeSDKVocabulary(t *testing.T) {
 		// NOT "drop" -- and these two mean the SDK sends NOTHING, ever, on that build.
 		{"jelto: spec/wire-v1.md §5.2 `os` is macos|windows|linux; this build is none of them, so nothing can be sent", KindClientLoss},
 		{"jelto: spec/wire-v1.md §5.2 `arch` is arm64|x64|x86; this build is none of them, so nothing can be sent", KindClientLoss},
+
+		// Messages that name no value after the family.
+		{`jelto: drop event: install_origin is reserved for install and must be new, existing or unknown`, KindClientLoss},
+		{`jelto: drop event: exceeds 64 KiB batch budget`, KindClientLoss},
+		{`jelto: drop install property: supply install_origin through initialization, not heartbeat properties`, KindClientLoss},
+		{`jelto: drop install property key: ^[a-z0-9_]{1,32}$`, KindClientLoss},
+		{`jelto: drop install_origin: reserved for the install claim initialization option`, KindClientLoss},
+		{`jelto: drop onboarding: status is ok|fail|skip`, KindClientLoss},
+		{`jelto: drop onboarding reason: ^[a-z0-9_.-]+$ and <= 64 chars`, KindClientLoss},
+		{`jelto: drop props: spec/wire-v1.md §3 caps them at 20`, KindClientLoss},
+		{`jelto: drop heartbeat: install values are ^[a-z0-9_.-]{1,24}$`, KindClientLoss},
+		{`jelto: drop app_updated: requires different known from_version and to_version`, KindClientLoss},
+		{`jelto: drop app slug: ^[a-z0-9-]{1,32}$`, KindClientLoss},
+		// An SDK that never starts sends NOTHING.
+		{`jelto: drop init: product key must match ^prd_[a-z0-9]{10}$`, KindClientLoss},
+		{`jelto: JELTO_ENDPOINT "x" is not an absolute http(s) URL with no userinfo (spec/wire-v1.md §1); the client is inactive`, KindClientLoss},
+		{`jelto: endpoint passed to init "x" is not an absolute URL; spec/wire-v1.md §1 makes the SDK inactive rather than falling through`, KindClientLoss},
+		{`jelto: endpoint passed to init "x" carries userinfo, which spec/wire-v1.md §1 forbids; the SDK is inactive rather than falling through`, KindClientLoss},
+		{`jelto: not running in the Electron main process; SDK inactive`, KindClientLoss},
+		{`jelto: unsupported desktop platform, product key or app slug`, KindClientLoss},
+		// A "drop" message no rule names yet still counts as a loss.
+		{`jelto: drop something new`, KindClientLoss},
 
 		// Not client-side losses.
 		{`jelto: POST {"v":1,"p":"prd_conform001","e":[]}`, KindPost},

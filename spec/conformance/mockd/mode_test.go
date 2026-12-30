@@ -22,8 +22,7 @@ func TestParseModeAcceptsEverySpecRow(t *testing.T) {
 		hasRetry   bool
 	}{
 		// spec/sdk-conformance.md §2, in the order the table gives them. The
-		// bodies are spec/wire-v1.md §2a's, which is the authority where the
-		// two disagree -- see doc.go on `ok`.
+		// bodies are spec/wire-v1.md §2a's.
 		{mode: "ok", status: 202, body: `{}`},
 		{mode: "reject:stopped", status: 202, body: `{"rejected":[{"i":0,"reason":"stopped"},{"i":1,"reason":"stopped"},{"i":2,"reason":"stopped"}]}`},
 		{mode: "429", status: 429, body: `{}`, retryAfter: "2", hasRetry: true},
@@ -39,7 +38,7 @@ func TestParseModeAcceptsEverySpecRow(t *testing.T) {
 		{mode: "402", status: 402, body: `{"error":"payment_required"}`},
 		{mode: "stop:60", status: 202, body: `{"stop":{"until":1700000060,"scope":"app"}}`},
 		{mode: "slow:250", status: 202, body: `{}`},
-		// Extensions; doc.go names the scenario each one exists for.
+		// Extensions.
 		{mode: "stop:60:web", status: 202, body: `{"stop":{"until":1700000060,"scope":"web"}}`},
 		{mode: "reject:invalid_field:v", status: 202, body: `{"rejected":[{"i":0,"reason":"invalid_field","field":"v"},{"i":1,"reason":"invalid_field","field":"v"},{"i":2,"reason":"invalid_field","field":"v"}]}`},
 		{mode: "500", status: 500, body: `{"error":"internal"}`},

@@ -10,7 +10,7 @@ import (
 
 // Mode is a parsed `spec/sdk-conformance.md` §2 mode: one or more `+`-joined
 // clauses, resolved into everything the response writer needs. See doc.go for
-// the grammar and for which clauses are extensions.
+// the grammar.
 type Mode struct {
 	Raw string
 

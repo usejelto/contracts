@@ -9,6 +9,7 @@ checked-in `component-package.json` names the component and the paths the
 archive holds; the version comes from its `package.json`.
 
   build     write the pair into an output directory
+  check     fail when the version is already published with different content
   publish   build, then push the pair to the organization registry as one OCI
             artifact tagged <version> and sha-<commit>; an existing version is
             reused only when it is byte-identical, a collision fails

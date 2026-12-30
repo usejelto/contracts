@@ -279,7 +279,6 @@ steps:
 		case step.KillHost:
 			killCurrent()
 		case step.Restart != nil:
-			// fallthrough to the restart body below
 			stopCurrent()
 			next := map[string]string{}
 			for key, value := range env {

@@ -353,9 +353,7 @@ func mustFail(t *testing.T, result Result) {
 	}
 }
 
-// C2, C4, C4b, C8c and C9b read a fact out of the export. Their `path:`
-// arguments are unchanged from when they read a file, which is what makes this
-// rewrite behaviour-preserving.
+// C2, C4, C4b, C8c and C9b read a fact out of the export.
 func TestStateChecksReadTheExportAndNotTheDirectory(t *testing.T) {
 	const body = `{
 	  "install_id": "9f2c8f3e-1a2b-4c3d-8e4f-5a6b7c8d9e0f",

@@ -10,8 +10,8 @@ import (
 	"unicode/utf8"
 )
 
-// Record is one line of the recording. doc.go, "The recording", says which §4
-// scenario each field exists for; this file only builds them.
+// Record is one line of the recording, described in doc.go, "Recording"; this
+// file only builds them.
 type Record struct {
 	Seq    int64  `json:"seq"`
 	Kind   string `json:"kind"` // "request" or "connection"

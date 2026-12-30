@@ -117,9 +117,9 @@ func (c *Control) Close() {
 }
 
 // session serves one control connection: JSON values in, exactly one reply
-// object per command out, in order. A command that cannot be read is answered
-// and the connection stays open -- a runner with a typo in one scenario should
-// see the error, not lose the socket.
+// object per command out, in order. A refused command is answered and the
+// connection stays open; input the decoder cannot read is answered and closes
+// it.
 func (c *Control) session(conn net.Conn) {
 	defer func() { _ = conn.Close() }()
 	decoder := json.NewDecoder(conn)

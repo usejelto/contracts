@@ -85,9 +85,6 @@ type Step struct {
 type Await struct {
 	Count     int `yaml:"count"`
 	TimeoutMS int `yaml:"timeout_ms"`
-	// Optional: fail the arm if the count is reached EARLIER than this many
-	// milliseconds after the arm started. Not used by any scenario today; the
-	// `no_request_before_s` check is the readable form.
 }
 
 type Restart struct {

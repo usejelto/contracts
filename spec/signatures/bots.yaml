@@ -68,7 +68,7 @@ signatures:
   # User-triggered text-to-speech is neither search indexing nor an AI-answer request.
   - { needle: google-read-aloud,      operator: Google,            category: other }
   # Browser-shaped: these carry a real Chrome/Safari token, so browser_markers waves them
-  # through and the human filter counts them as visitors until a needle names them (F27).
+  # through and the human filter counts them as visitors until a needle names them.
   - { needle: google favicon,         operator: Google,            category: indexing }
   - { needle: google web preview,     operator: Google,            category: indexing }
   # Google Ads' landing-page checker renders the page in a real Chrome and its UA carries NO

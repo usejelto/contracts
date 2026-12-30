@@ -261,7 +261,7 @@ func TestDumpstateBeforeInitCreatesNothingAndReportsEmpty(t *testing.T) {
 		t.Fatalf("queue is %d bytes and %d events before init, want empty", queue.Bytes, len(queue.Events))
 	}
 
-	// §3.2 names eleven keys and rules one refhost field OUT of the export:
+	// §3.2 rules one refhost field OUT of the export:
 	// "the reference host persists one more, a consecutive-refusal counter ...
 	// it stays that host's own bookkeeping and the runner never reads it".
 	if _, present := export["backoff_failures"]; present {

@@ -39,12 +39,13 @@
 // # Control socket
 //
 // -control selects a Unix stream socket (default <tmp>/mockd-<pid>.sock), also
-// reported in the ready line. Its directory is 0700 and socket 0600: it exposes
-// recorded bodies and controls endpoint behavior, so it must remain local.
+// reported in the ready line. The socket is 0600, and its directory is the
+// caller's to restrict: it exposes recorded bodies and controls endpoint behavior,
+// so it must remain local.
 //
 // Framing is JSON commands in, one JSON reply per line out, ordered per connection.
-// Commands serialize under one mutex. Replies contain ok:true or ok:false with error;
-// malformed commands do not close the connection.
+// Replies contain ok:true or ok:false with error; a refused command does not close
+// the connection.
 //
 //	{"cmd":"ping"}
 //	    Returns pid, addr, control, and uptime_ms.
@@ -65,7 +66,7 @@
 //	    records and next. Timeout returns ok:false with the available records.
 //	{"cmd":"reset"}
 //	    Clears recording and the record file, resets seq to 1, clears the script,
-//	    selects ok, unpins the clock, and restores the listener atomically.
+//	    selects ok, unpins the clock, and restores the listener.
 //	{"cmd":"stats"}
 //	    Returns requests, connections, mock_errors, dropped, mode, script_remaining,
 //	    and listening. Connections count accepted sockets even without a request (C5).

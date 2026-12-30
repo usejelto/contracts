@@ -277,7 +277,7 @@ func runCheck(evidence Evidence, check Check) Result {
 
 	// C20: "byte-identical to what track(...) would send". `id` and `t` cannot
 	// be identical between two calls, so this compares every other field and
-	// the whole props object -- see the report on what C20 can actually mean.
+	// the whole props object.
 	case "events_congruent":
 		return checkEventsCongruent(name, evidence, check)
 	}

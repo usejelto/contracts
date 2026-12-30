@@ -1,8 +1,7 @@
 # golangci-lint for the contracts module (the conformance runner, mock
 # server, reference host, wire checker and signature data). `make lint` runs
-# it and compares the report with .golangci-baseline.json: the findings that
-# predate this file are listed there, only a new one fails, and a fixed one
-# must leave the baseline in the same change.
+# it and compares the report with .golangci-baseline.json. The baseline is
+# empty, so any finding fails; nothing is added to it.
 version: "2"
 
 linters:

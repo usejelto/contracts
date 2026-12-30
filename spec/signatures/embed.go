@@ -1,6 +1,5 @@
 // Package signatures exposes normative signature data embedded beside its
-// single source of truth. It contains no classification logic; read-side bot
-// and source accessors arrive with the query engine.
+// single source of truth. It contains no classification logic.
 package signatures
 
 import _ "embed"

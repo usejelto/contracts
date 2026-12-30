@@ -33,29 +33,44 @@ const (
 	KindOperational
 )
 
-// lossRule matches one client-side loss message. Every row cites the SDK source
-// that writes it, so this table can be re-derived by grepping `log.log(`.
+// lossRule matches one family of client-side loss messages.
 type lossRule struct {
 	match  string // a prefix of the message, or a substring when `contains`
-	source string
+	source string // which SDK writes it
 	lost   string // what did not reach the server
 	// contains makes `match` a substring test instead of a prefix test, for the
-	// two messages whose distinguishing text is not at the front.
+	// messages whose distinguishing text is not at the front.
 	contains bool
 }
 
-// Match the complete SDK loss vocabulary, including messages without a "drop"
-// prefix. Unsupported platforms can suppress all traffic without a drop-prefixed line.
-// Re-derive the table from SDK log calls when the diagnostic vocabulary changes.
+const (
+	lostEvent      = "the whole event"
+	lostEverything = "EVERYTHING -- the SDK is inactive and sends nothing"
+)
+
+// The loss vocabulary of the Swift, Electron, Tauri and .NET SDKs; the first
+// matching rule wins. Some losses carry no "drop" prefix, and an inactive SDK
+// suppresses all traffic. The last rule makes any other "drop" line a loss, so
+// a message this table does not know yet fails the check instead of passing it.
 var lossRules = []lossRule{
-	{match: "drop event ", source: "Wire.swift eventName / validateTrackProps; Jelto.swift track", lost: "the whole event"},
-	{match: "drop onboarding step ", source: "Wire.swift WireGate.onboarding", lost: "the whole event"},
-	{match: "drop install property ", source: "Wire.swift WireGate.installProps", lost: "one install property; the heartbeat is still sent without it"},
-	{match: "drop setprops: ", source: "Wire.swift WireGate.withinPropCap", lost: "the whole setProps call"},
-	{match: "drop app slug ", source: "Wire.swift WireGate.appSlug", lost: "the `a` field; `app` falls back to `os`"},
-	{match: "client version ", source: "Wire.swift WireGate.clientVersion (W4)", lost: "the `v` field; the Ops card cannot name the release", contains: false},
-	{match: "`os` is macos|windows|linux", source: "Wire.swift Platform.detect", lost: "EVERYTHING -- this build can never send an event", contains: true},
-	{match: "`arch` is arm64|x64|x86", source: "Wire.swift Platform.detect", lost: "EVERYTHING -- this build can never send an event", contains: true},
+	{match: "drop init", source: "Swift, Electron, Tauri", lost: lostEverything},
+	{match: "drop event", source: "every SDK", lost: lostEvent},
+	{match: "drop onboarding", source: "every SDK", lost: lostEvent},
+	{match: "drop props: ", source: ".NET", lost: lostEvent},
+	{match: "drop app_updated: ", source: ".NET", lost: lostEvent},
+	{match: "drop heartbeat: ", source: ".NET", lost: lostEvent},
+	{match: "drop install property", source: "every SDK", lost: "one install property; the heartbeat is still sent without it"},
+	{match: "drop install_origin: ", source: "Electron, Tauri", lost: "`install_origin` passed as an install property"},
+	{match: "drop setprops: ", source: "every SDK", lost: "the whole setProps call"},
+	{match: "drop app slug", source: "Swift, Electron, Tauri", lost: "the `a` field; `app` falls back to `os`"},
+	{match: "client version ", source: "Swift, Electron", lost: "the `v` field; the Ops card cannot name the release"},
+	{match: "`os` is macos|windows|linux", source: "Swift, Electron", lost: lostEverything, contains: true},
+	{match: "`arch` is arm64|x64|x86", source: "Swift, Electron", lost: lostEverything, contains: true},
+	{match: "unsupported desktop platform", source: ".NET", lost: lostEverything},
+	{match: "the client is inactive", source: "Swift", lost: lostEverything, contains: true},
+	{match: "SDK inactive", source: "Electron, .NET", lost: lostEverything, contains: true},
+	{match: "SDK is inactive", source: "Electron", lost: lostEverything, contains: true},
+	{match: "drop ", source: "unknown; add a rule for it", lost: "a value the SDK refused"},
 }
 
 // Line is one classified line of a capture.

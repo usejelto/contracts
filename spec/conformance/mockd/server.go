@@ -394,8 +394,7 @@ func (s *Server) respond(w http.ResponseWriter, r *http.Request, record *Record,
 
 	if mode.Hangup {
 		// Accept, record, then close without answering: an attempt that `down`
-		// would have made invisible (doc.go, "What the recording cannot
-		// express").
+		// would have made invisible (doc.go, "Limits").
 		s.hangup(w, info)
 		return &Response{Status: 0, DelayUS: delay.Microseconds(), Hangup: true}
 	}

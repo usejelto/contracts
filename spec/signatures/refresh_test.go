@@ -27,10 +27,10 @@ func commentHeader(data []byte) string {
 	return strings.Join(header, "\n")
 }
 
-// A table nobody can date is a table nobody can tell is stale (F30). This guard
-// moved here with the split: the signature data, the refresh target and the
-// Makefile that defines it all live in this repository, so a consumer asserting
-// against its own Makefile would be checking the wrong file.
+// A table nobody can date is a table nobody can tell is stale. The signature
+// data, the refresh target and the Makefile that defines it all live in this
+// repository, so a consumer asserting against its own Makefile would be checking
+// the wrong file.
 func TestSignatureTablesNameARefreshTargetThisRepositoryDefines(t *testing.T) {
 	makefile, err := os.ReadFile("../../Makefile")
 	if err != nil {

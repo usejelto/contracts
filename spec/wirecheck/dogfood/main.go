@@ -6,7 +6,6 @@
 // reported for comparison with server counters.
 //
 //	go run ./spec/wirecheck/dogfood -capture eqbase-week.log
-//	make dogfood-wire CAPTURE=eqbase-week.log
 package main
 
 import (
